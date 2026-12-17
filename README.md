@@ -25,6 +25,8 @@
 - 启用 Alpha 充电动画
 - 重定向通知设置到频道设置
 - 解锁控制中心样式
+- 横屏时将米家放到右侧面板
+- 横屏时将融合设备中心放到右侧面板
 - 恢复被隐藏的自定义媒体按钮
 - 使用原生复制悬浮窗
 - 隐藏手机信号图标
@@ -76,6 +78,10 @@
 #### 通讯录与拨号
 
 - 禁用营业厅套餐查询下线信息
+
+#### 短信
+
+- 自动复制验证码到剪贴板
 
 #### 屏幕录制
 
@@ -184,6 +190,8 @@
 
 [YifePlayte/WaveCharge](https://github.com/YifePlayte/WaveCharge)
 
+[YunZiA/HyperStar](https://github.com/YunZiA/HyperStar)
+
 ##### MIT License
 
 [Haocen2004/PortalHook](https://github.com/Haocen2004/PortalHook)
@@ -192,7 +200,7 @@
 
 [chsbuffer/MIUIQOL](https://github.com/chsbuffer/MIUIQOL)
 
-[xiaowine/WineUI](https://github.com/xiaowine/WineUI)
+~~[xiaowine/WineUI](https://github.com/xiaowine/WineUI)~~
 
 ---
 
