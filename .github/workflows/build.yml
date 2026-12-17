@@ -1486,9 +1486,7 @@ jobs:
           import android.view.View
           import android.view.ViewGroup
           import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
+          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
 
           /**
            * SystemUI 17.03.260226.r 状态栏通知图标重排崩溃修复。
@@ -1518,39 +1516,36 @@ jobs:
               private var skipCount = 0L
 
               override fun hook() {
-                  runCatching {
-                      loadClass("android.view.ViewGroup")
-                          .findAllMethods { name("addView") }
-                          .createHooks {
-                              before { param ->
-                                  val container = param.thisObject ?: return@before
-                                  if (container.javaClass.name != NIC_CLASS) return@before
+                  // The re-sort call site uses (View, int). Avoid intercepting its delegated overloads.
+                  ViewGroup::class.java.getDeclaredMethod(
+                      "addView", View::class.java, Int::class.javaPrimitiveType!!
+                  ).createHook {
+                      before { param ->
+                          val container = param.thisObject ?: return@before
+                          if (container.javaClass.name != NIC_CLASS) return@before
 
-                                  val child = param.args?.getOrNull(0) as? View ?: return@before
-                                  val existing = child.parent ?: return@before
+                          val child = param.args?.getOrNull(0) as? View ?: return@before
+                          val existing = child.parent ?: return@before
 
-                                  if (existing === container) {
-                                      runCatching {
-                                          (existing as? ViewGroup)?.removeView(child)
-                                      }
-                                      if (child.parent == null) return@before
-                                  }
-
-                                  skipCount++
-                                  log("skip #" + skipCount + " actual=" + existing.javaClass.simpleName)
-                                  param.result = null
+                          if (existing === container) {
+                              runCatching {
+                                  (existing as? ViewGroup)?.removeView(child)
                               }
+                              if (child.parent == null) return@before
                           }
-                  }.onFailure {
-                      android.util.Log.e(TAG, "hook ViewGroup.addView failed: " + it)
+
+                          skipCount++
+                          logSkip(existing)
+                          param.result = null
+                      }
                   }
               }
 
-              private fun log(msg: String) {
+              private fun logSkip(existing: Any) {
                   val now = android.os.SystemClock.elapsedRealtime()
                   if (now - lastLogAt < 3000L) return
                   lastLogAt = now
-                  android.util.Log.w(TAG, msg)
+                  android.util.Log.w(TAG, "skip #" + skipCount + " actual=" + existing.javaClass.simpleName)
               }
           }
           EOF
