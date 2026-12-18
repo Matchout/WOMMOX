@@ -15,10 +15,14 @@ import io.github.libxposed.api.XposedInterface
 @Suppress("unused")
 object SystemUIPlugin : BaseSubPackage("com.android.systemui", "miui.systemui.plugin") {
     var hook: XposedInterface.HookHandle? = null
-    override fun initClassLoader() = when {
-        HYPER_OS_VERSION >= 4 -> initForHyperOS4()
-        IS_HYPER_OS -> initForHyperOS()
-        else -> initForMIUI()
+    override fun initClassLoader() {
+        // Keep the original listener if preferences are temporarily unavailable.
+        if (runCatching { hooks.none { it.isEnabled } }.getOrDefault(false)) return
+        when {
+            HYPER_OS_VERSION >= 4 -> initForHyperOS4()
+            IS_HYPER_OS -> initForHyperOS()
+            else -> initForMIUI()
+        }
     }
 
     private fun initForHyperOS4() {

@@ -6,27 +6,40 @@ import io.github.lingqiqi5211.ezhooktool.core.getFieldOrNull
 import io.github.lingqiqi5211.ezhooktool.core.getFieldOrNullAs
 import java.util.Enumeration
 
-/**
- * 通过反射扫描模块自身 dex 中指定包名下的单例对象
- */
 object ClassScanner {
+    private const val ROOT = "com.yifeplayte.wommo.hook.hooks."
+    private val moduleLoader = ClassScanner::class.java.classLoader!!
+
+    // Owned by this module generation. Never retain host loaders or their classes.
+    private val hookNames by lazy { enumerate(moduleLoader, ROOT) }
+
     @Suppress("UNCHECKED_CAST")
+    private fun enumerate(loader: ClassLoader, prefix: String): List<String> {
+        val path = loader.getFieldOrNull("pathList") ?: error("Missing DEX path list")
+        val elements = path.getFieldOrNullAs<Array<*>>("dexElements") ?: error("Missing DEX elements")
+        return buildList {
+            for (element in elements) {
+                val dex = element?.getFieldOrNull("dexFile") ?: continue
+                val names = dex.callMethod("entries") as? Enumeration<String> ?: continue
+                while (names.hasMoreElements()) {
+                    val name = names.nextElement()
+                    if (name.startsWith(prefix) && '$' !in name) add(name)
+                }
+            }
+        }
+    }
+
+    @PublishedApi
+    internal fun candidates(packageName: String, loader: ClassLoader): List<String> =
+        if (loader === moduleLoader && packageName.startsWith(ROOT)) hookNames
+        else enumerate(loader, packageName)
+
     inline fun <reified T> scanObjectOf(
         packageName: String, classLoader: ClassLoader = ClassScanner::class.java.classLoader!!
     ): List<T> = runCatching {
-        val dexPathList = classLoader.getFieldOrNull("pathList") ?: return@runCatching emptyList()
-        val dexElements = dexPathList.getFieldOrNullAs<Array<*>>("dexElements") ?: return@runCatching emptyList()
-
-        dexElements.asSequence().flatMap { element ->
-            val dexFile = element?.getFieldOrNull("dexFile") ?: return@flatMap emptySequence()
-            val entries = dexFile.callMethod("entries") as? Enumeration<String> ?: return@flatMap emptySequence()
-            entries.asSequence().filter {
-                val len = packageName.length
-                return@filter it.startsWith(packageName)
-                        && (it.length == len || it[len] == '.')
-                        && !it.contains("$")
-            }
-        }.mapNotNull { entry ->
+        val prefix = "$packageName."
+        candidates(packageName, classLoader).mapNotNull { entry ->
+            if (entry != packageName && !entry.startsWith(prefix)) return@mapNotNull null
             try {
                 val entryClass = Class.forName(entry, false, classLoader)
                 if (!T::class.java.isAssignableFrom(entryClass)) null
@@ -34,7 +47,7 @@ object ClassScanner {
             } catch (_: Throwable) {
                 null
             }
-        }.toList().distinct()
+        }.distinct()
     }.getOrElse {
         Log.e("ClassScanner", "scanObjectOf crashed", it)
         emptyList()

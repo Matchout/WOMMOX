@@ -1,6 +1,8 @@
 package com.yifeplayte.wommo.hook.hooks.multipackage
 
 import android.app.NotificationChannel
+import android.os.Build
+import com.yifeplayte.wommo.hook.utils.NotificationImportanceFilter
 import com.yifeplayte.wommo.hook.hooks.BaseMultiHook
 import com.yifeplayte.wommo.hook.utils.AdditionalFields
 import io.github.lingqiqi5211.ezhooktool.core.callMethod
@@ -16,7 +18,9 @@ object ShowNotificationImportance : BaseMultiHook() {
     override val key = "show_notification_importance"
     override val hooks = mapOf(
         "com.android.settings" to { settings() },
-        "com.android.systemui" to { systemUi() },
+        "com.android.systemui" to {
+            if (Build.VERSION.SDK_INT != 37 || !installRenderFilter()) systemUi()
+        },
     )
 
     private fun settings() {
@@ -69,6 +73,22 @@ object ShowNotificationImportance : BaseMultiHook() {
                 mBackend.callMethod("updateChannel", mPkg, mUid, mChannel)
             }
         }
+    }
+
+    // Keep the legacy entry point for ROMs without the Android 17 render callback.
+    private fun installRenderFilter(): Boolean {
+        val methodAfterRender = runCatching {
+            loadClass("com.android.systemui.statusbar.notification.collection.coordinator.StackCoordinator\$attach\$1")
+                .findMethod { name("onAfterRenderList") }
+        }.getOrNull() ?: return false
+        methodAfterRender.createHook {
+            before { param ->
+                val entries = param.args[0] as? List<*> ?: return@before
+                val filtered = NotificationImportanceFilter.replacement(entries) ?: return@before
+                param.args[0] = filtered
+            }
+        }
+        return true
     }
 
     private fun systemUi() {
