@@ -13,7 +13,7 @@ abstract class BaseHook {
         if (isEnabled) runCatching {
             hook()
             isInit = true
-            Log.i("Inited hook: ${this.javaClass.simpleName}")
+            Log.hookReady { "Inited hook: ${this.javaClass.simpleName}" }
         }.onFailure {
             Log.e("Failed init hook: ${this.javaClass.simpleName}", it)
         }

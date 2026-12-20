@@ -16,7 +16,7 @@ abstract class BaseMultiHook {
         runCatching {
             hook()
             isInit = true
-            Log.i("Inited hook: ${this@BaseMultiHook.javaClass.simpleName} in: $hostPackageName")
+            Log.hookReady { "Inited hook: ${this@BaseMultiHook.javaClass.simpleName} in: $hostPackageName" }
         }.onFailure {
             Log.e("Failed init hook: ${this@BaseMultiHook.javaClass.simpleName} in: $hostPackageName", it)
         }

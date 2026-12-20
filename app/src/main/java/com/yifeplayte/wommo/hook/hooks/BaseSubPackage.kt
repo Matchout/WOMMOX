@@ -35,9 +35,11 @@ abstract class BaseSubPackage(
     private fun initHook() {
         runCatching {
             if (isInit) return
-            hooks.forEach { it.init(safeSubClassLoader) }
+            Log.initBatch(subPackageName) {
+                hooks.forEach { it.init(safeSubClassLoader) }
+            }
             isInit = true
-            Log.i("Inited sub-package: ${this.javaClass.simpleName} in: $packageName")
+            if (com.yifeplayte.wommo.BuildConfig.DEBUG) Log.i("Inited sub-package: ${this.javaClass.simpleName} in: $packageName")
         }.onFailure {
             Log.e("Failed init sub-package: ${this.javaClass.simpleName} in: $packageName", it)
         }

@@ -4,6 +4,7 @@ import com.yifeplayte.wommo.hook.hooks.BaseMultiHook
 import com.yifeplayte.wommo.hook.hooks.BasePackage
 import com.yifeplayte.wommo.hook.hooks.BaseSubPackage
 import com.yifeplayte.wommo.hook.utils.Log
+import com.yifeplayte.wommo.hook.utils.hostPackageName
 import com.yifeplayte.wommo.hook.utils.DexKit
 import com.yifeplayte.wommo.utils.ClassScanner.scanObjectOf
 import io.github.libxposed.api.XposedModule
@@ -65,9 +66,14 @@ class MainHook : XposedModule() {
     }
 
     private fun installHooks() {
-        singlePackagesHooked.forEach { it.init() }
-        multiPackagesHooked.forEach { it.init() }
-        subPackagesHooked.forEach { it.init() }
-        DexKit.closeDexKit()
+        try {
+            Log.initBatch(hostPackageName) {
+                singlePackagesHooked.forEach { it.init() }
+                multiPackagesHooked.forEach { it.init() }
+                subPackagesHooked.forEach { it.init() }
+            }
+        } finally {
+            DexKit.closeDexKit()
+        }
     }
 }

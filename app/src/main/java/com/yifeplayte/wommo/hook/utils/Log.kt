@@ -14,6 +14,30 @@ import android.util.Log as AndroidLog
  * - 可通过 [androidLogLevel] / [xposedLogLevel] 分别控制两个通道的最低输出等级
  */
 object Log : EzLogger {
+    // Plugin hooks may arrive later on another thread. Count only the current batch.
+    private class Batch(var ready: Int = 0)
+    private val currentBatch = ThreadLocal<Batch>()
+
+    fun initBatch(host: String, install: () -> Unit) {
+        if (com.yifeplayte.wommo.BuildConfig.DEBUG || currentBatch.get() != null) {
+            install()
+            return
+        }
+        val batch = Batch()
+        currentBatch.set(batch)
+        try {
+            install()
+        } finally {
+            currentBatch.remove()
+            if (batch.ready > 0) i("Initialized ${batch.ready} hook groups in $host")
+        }
+    }
+
+    fun hookReady(message: () -> String) {
+        val batch = currentBatch.get()
+        if (batch == null) i(message()) else batch.ready++
+    }
+
     private const val TAG = "WOMMO"
     private val base get() = runCatching { EzXposed.base }.getOrNull()
 

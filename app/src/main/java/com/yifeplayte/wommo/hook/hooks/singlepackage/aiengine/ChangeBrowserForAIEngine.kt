@@ -32,7 +32,10 @@ import com.yifeplayte.wommo.hook.utils.hostPackageName
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
 import org.json.JSONObject
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import com.yifeplayte.wommo.hook.utils.Log
 
 import com.yifeplayte.wommo.R
 import com.yifeplayte.wommo.hook.hooks.BaseHook
@@ -182,16 +185,40 @@ object ChangeBrowserForAIEngine : BaseHook() {
         }
     }
 
-    // 跳转所有应用
-    private fun hookLegacyBrowserJump() {
-        dexKitBridge.findMethod {
-            matcher {
-                usingStrings = listOf(
-                    "clipboard_open",
-                    "com.android.browser"
-                )
+    // AICR 4.13 moved the package name into a static field. Older builds may
+    // only expose the package literal. Never install both matches or guess on ambiguity.
+    private fun findBrowserJump(agent: Boolean): Method? {
+        for (anchor in listOf("open_source", PACKAGE_NAME_XIAOMI_BROWSER)) {
+            val methods = runCatching {
+                dexKitBridge.findMethod {
+                    matcher { usingStrings = listOf("clipboard_open", anchor) }
+                }.map { it.getMethodInstance() }.distinct().filter { method ->
+                    val types = method.parameterTypes
+                    !Modifier.isAbstract(method.modifiers) && if (agent) {
+                        types.size == 1 && types[0] == String::class.java &&
+                                method.returnType == Intent::class.java
+                    } else {
+                        types.size == 2 && Context::class.java.isAssignableFrom(types[0]) &&
+                                types[1] == String::class.java && method.returnType == Void.TYPE
+                    }
+                }
+            }.getOrElse {
+                Log.w("AICR browser jump lookup failed for $anchor", it)
+                return null
             }
-        }.map { it.getMethodInstance() }.createHooks {
+            if (methods.size == 1) return methods.single()
+            if (methods.size > 1) {
+                Log.w("Ambiguous AICR browser jump for $anchor, keeping stock behavior")
+                return null
+            }
+        }
+        Log.w("No compatible AICR browser jump, agent=$agent")
+        return null
+    }
+
+    private fun hookLegacyBrowserJump() {
+        val methodBrowserJump = findBrowserJump(agent = false) ?: return
+        methodBrowserJump.createHook {
             replace { param ->
                 Intent(Intent.ACTION_VIEW, param.args[1].toString().withHttpsIfMissing().toUri()).let {
                     (param.args[0] as Context).startActivity(it)
@@ -405,24 +432,13 @@ object ChangeBrowserForAIEngine : BaseHook() {
 
     // The agent generation builds the cue intent in a new jump method; reuse the legacy jump body.
     private fun hookAgentCopyDirectData() {
-        dexKitBridge.findMethod {
-            matcher {
-                usingStrings = listOf(
-                    "clipboard_open",
-                    "com.android.browser"
-                )
+        val methodBrowserJump = findBrowserJump(agent = true) ?: return
+        methodBrowserJump.createHook {
+            before { param ->
+                val uri = (param.args[0] as? String)?.withHttpsIfMissing()?.toUri() ?: return@before
+                param.result = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        }.map { it.getMethodInstance() }
-            .filter {
-                it.parameterTypes.contentEquals(arrayOf(String::class.java)) &&
-                        it.returnType == Intent::class.java
-            }
-            .createHooks {
-                before { param ->
-                    val uri = (param.args[0] as? String)?.withHttpsIfMissing()?.toUri() ?: return@before
-                    param.result = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
+        }
     }
 
     // The cue content comes from a static table that always names the Xiaomi browser.
@@ -430,7 +446,7 @@ object ChangeBrowserForAIEngine : BaseHook() {
         methodGetContextValue.createHook {
             after { param ->
                 val key = param.args.getOrNull(0) ?: return@after
-                val keyName = runCatching { key.javaClass.getMethod("a").invoke(key) as? String }.getOrNull() ?: return@after
+                val keyName = readCueKeyName(key) ?: return@after
                 if (keyName !in browserCueKeys) return@after
                 if (findContextValue(param.thisObject, "copy_text_jump_app_package") != PACKAGE_NAME_XIAOMI_BROWSER) return@after
                 val target = resolveCueTarget(param.thisObject) ?: return@after
@@ -546,13 +562,30 @@ object ChangeBrowserForAIEngine : BaseHook() {
         return ResolvedTarget(packageName, resolveInfo.loadLabel(context.packageManager).toString(), appInfo)
     }
 
+    // Keep one accessor per role, never the host objects, clipboard values or resolved app.
+    @Volatile private var methodCueKeyName: Method? = null
+    @Volatile private var fieldWorkflowState: Field? = null
+
+    private fun readCueKeyName(key: Any): String? = runCatching {
+        val clazzKey = key.javaClass
+        val method = methodCueKeyName?.takeIf { it.declaringClass == clazzKey }
+            ?: clazzKey.getMethod("a").also { methodCueKeyName = it }
+        method.invoke(key) as? String
+    }.getOrNull()
+
     private fun findContextValue(workflowContext: Any?, keyName: String): String? {
         if (workflowContext == null) return null
-        val field = runCatching { workflowContext.javaClass.getDeclaredField("state") }.getOrNull() ?: return null
-        field.isAccessible = true
-        val map = runCatching { field.get(workflowContext) as? Map<*, *> }.getOrNull() ?: return null
+        val map = runCatching {
+            val clazzContext = workflowContext.javaClass
+            val field = fieldWorkflowState?.takeIf { it.declaringClass == clazzContext }
+                ?: clazzContext.getDeclaredField("state").also {
+                    it.isAccessible = true
+                    fieldWorkflowState = it
+                }
+            field.get(workflowContext) as? Map<*, *>
+        }.getOrNull() ?: return null
         for ((key, value) in map) {
-            val name = runCatching { key?.javaClass?.getMethod("a")?.invoke(key) as? String }.getOrNull()
+            val name = readCueKeyName(key ?: continue)
             if (name == keyName) return value as? String
         }
         return null

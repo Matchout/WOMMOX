@@ -16,7 +16,7 @@ abstract class BasePackage(val packageName: String) {
         runCatching {
             hooks.forEach { it.init() }
             isInit = true
-            Log.i("Inited package: ${this.javaClass.simpleName}")
+            if (com.yifeplayte.wommo.BuildConfig.DEBUG) Log.i("Inited package: ${this.javaClass.simpleName}")
         }.onFailure {
             Log.e("Failed init package: ${this.javaClass.simpleName}", it)
         }
