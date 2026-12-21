@@ -756,9 +756,9 @@ jobs:
           @Suppress("unused")
           object DisableOfflineUnregisteredPopup : BaseHook() {
               override val key = "disable_offline_unregistered_popup"
-              // 日志已证实：点“继续安装”→ 仅显示 single_authorize_btn 菜单；点菜单 → InstallProgressActivity →
-              //   start normal install（全程无验证弹框）。因此 b2 直接走 T0(false,true) 可一步到安装
-              override val isEnabled get() = true
+              // Installer 5.5.7.0.0 uses b2() to render the action buttons. Keep native
+              // rendering and confirmation until a compatible listener is verified.
+              override val isEnabled get() = false
 
               override fun hook() {
                   // t2.r.b2(this, view) = “安装”按钮点击 → new Lr2/C(...).e(...)
