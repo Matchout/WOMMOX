@@ -488,31 +488,7 @@ jobs:
           }
           EOF
 
-          cat > "$B/singlepackage/packageinstaller/DisableCloudConfigSync.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DisableCloudConfigSync : BaseHook() {
-              override val key = "disable_cloud_config_sync"
-              override val isEnabled get() = true
-
-              override fun hook() {
-                  // i.d() 向线程池提交 i.e()（拉 /v2/cloud_config/query 并写 SharedPreferences "cloudConfig"）
-                  runCatching {
-                      loadClass("com.miui.packageInstaller.i")
-                          .findAllMethods { name("d") }
-                          .createHooks {
-                              before { param -> param.result = null }
-                          }
-                  }
-              }
-          }
-          EOF
+          # Installer 5.5.7: i is a Runnable with no d method. Leave cloud configuration to the host.
 
           cat > "$B/singlepackage/packageinstaller/DisableAppInfoUpload.kt" <<'EOF'
           package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
@@ -573,78 +549,9 @@ jobs:
           }
           EOF
 
-          cat > "$B/singlepackage/packageinstaller/DisableSafeModeTip.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
+          # Installer 5.5.7: y2.t is a click listener with neither g nor b. Keep native tips.
 
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DisableSafeModeTip : BaseHook() {
-              override val key = "disable_safe_mode_tip"
-              override val isEnabled get() = true
-
-              override fun hook() {
-                  // g(...) 弹 safe_mode_open_default_notice_popup
-                  runCatching {
-                      loadClass("y2.t")
-                          .findAllMethods { name("g") }
-                          .createHooks {
-                              before { param -> param.result = null }
-                          }
-                  }
-                  // b(Context) 处理“默认开启安全守护”（open_safe_mode_by_default）
-                  runCatching {
-                      loadClass("y2.t")
-                          .findAllMethods { name("b") }
-                          .createHooks {
-                              before { param -> param.result = null }
-                          }
-                  }
-              }
-          }
-          EOF
-
-          cat > "$B/singlepackage/packageinstaller/DisableVirusScan.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DisableVirusScan : BaseHook() {
-              override val key = "disable_virus_scan"
-              override val isEnabled get() = true
-
-              override fun hook() {
-                  // b0.e(pkg, apkInfo, cont) = NewVirusScanner 入口（suspend，返 Virus?）
-                  //   e() 内部：checkSupported() ? g()（新 SDK/guardprovider AIDL） : f()（legacy）
-                  // 三处都置 null = “未发现病毒”，与“不扫描时返回 null”同语义
-                  runCatching {
-                      val scanner = loadClass("com.miui.packageInstaller.b0")
-                      listOf("e", "f", "g").forEach { methodName ->
-                          runCatching {
-                              scanner.findAllMethods { name(methodName) }.createHooks {
-                                  before { param -> param.result = null }
-                              }
-                          }
-                      }
-                  }
-                  // 上游总开关：k2.h.m(k2.h) 为真才走扫描（k2/h$o$b.invokeSuspend）
-                  runCatching {
-                      loadClass("k2.h")
-                          .findAllMethods { name("m") }
-                          .createHooks {
-                              before { param -> param.result = false }
-                          }
-                  }
-              }
-          }
-          EOF
+          # Installer 5.5.7: b0 is a dialog listener. Do not override the unrelated k2.h boolean accessor.
 
           cat > "$B/singlepackage/packageinstaller/DisableUnregisteredAppDialog.kt" <<'EOF'
           package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
@@ -846,33 +753,7 @@ jobs:
           }
           EOF
 
-          cat > "$B/singlepackage/packageinstaller/DisableNetworkErrorNotice.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DisableNetworkErrorNotice : BaseHook() {
-              override val key = "disable_network_error_notice"
-              override val isEnabled get() = true
-
-              override fun hook() {
-                  // s2.b.F(ApkInfo) 的逻辑：
-                  //   u.a.b(virus, apk) == true  -> null（已免检/被禁）
-                  //   virus != null              -> null（已有扫描结果）
-                  //   否则                        -> new NetworkErrorObject(...)  ← 详情页那条“网络异常，无法进行联网检测”
-                  // 本模块的 DisableVirusScan 会把 virus 置 null，因此这里恒返回 null 才不会反向触发该提示
-                  runCatching {
-                      loadClass("s2.b").findAllMethods { name("F") }.createHooks {
-                          before { param -> param.result = null }
-                      }
-                  }
-              }
-          }
-          EOF
+          # Installer 5.5.7: s2.b.F() returns shared CloudParams. Never erase it to suppress one notice.
       - name: Patch upstream hooks (channel + menu)
         run: |
           set -e
