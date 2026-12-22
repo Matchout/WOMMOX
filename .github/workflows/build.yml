@@ -106,6 +106,7 @@ jobs:
           import com.yifeplayte.wommo.hook.hooks.BaseHook
           import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
           import io.github.lingqiqi5211.ezhooktool.core.loadClass
+          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
           import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
 
           @Suppress("unused")
@@ -167,29 +168,46 @@ jobs:
                       .createHooks { returnConstant(false) }
               }
 
+              // Only specialize unambiguous overloads. Preserve the runtime search for
+              // vendor signatures with more than one possible Intent argument.
+              private fun intentSlot(method: java.lang.reflect.Method): Int {
+                  val types = method.parameterTypes
+                  val index = types.indexOf(Intent::class.java)
+                  if (index < 0) return -1
+                  for (i in types.indices) {
+                      val type = types[i]
+                      if (i != index && (type.isAssignableFrom(Intent::class.java) ||
+                                  Intent::class.java.isAssignableFrom(type))) return -1
+                  }
+                  return index
+              }
+
               private fun hookMarketRedirect() {
                   loadClass("com.android.server.wm.ActivityTaskManagerService")
                       .findAllMethods { name("startActivity") }
-                      .createHooks {
-                          before { param ->
-                              val args = param.args
-                              val index = args.indexOfFirst { it is Intent }
-                              if (index < 0) return@before
-                              val intent = args[index] as? Intent ?: return@before
-                              if (intent.action != Intent.ACTION_VIEW) return@before
-                              val data = intent.data ?: return@before
-                              val scheme = data.scheme
-                              if (scheme != "market" && scheme != "mimarket") return@before
-                              if (data.host != "details") return@before
-                              if (data.getQueryParameter("id") == null) return@before
-                              val newIntent = Intent(intent)
-                              newIntent.setDataAndType(
-                                  data.buildUpon().scheme("market").path("/detailmini").build(),
-                                  intent.type
-                              )
-                              newIntent.setPackage(null)
-                              newIntent.removeFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                              args[index] = Intent.createChooser(newIntent, null)
+                      .forEach { method ->
+                          val slot = intentSlot(method)
+                          method.createHook {
+                              before { param ->
+                                  val args = param.args
+                                  val index = if (slot >= 0) slot else args.indexOfFirst { it is Intent }
+                                  if (index < 0) return@before
+                                  val intent = args[index] as? Intent ?: return@before
+                                  if (intent.action != Intent.ACTION_VIEW) return@before
+                                  val data = intent.data ?: return@before
+                                  val scheme = data.scheme
+                                  if (scheme != "market" && scheme != "mimarket") return@before
+                                  if (data.host != "details") return@before
+                                  if (data.getQueryParameter("id") == null) return@before
+                                  val newIntent = Intent(intent)
+                                  newIntent.setDataAndType(
+                                      data.buildUpon().scheme("market").path("/detailmini").build(),
+                                      intent.type
+                                  )
+                                  newIntent.setPackage(null)
+                                  newIntent.removeFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                  args[index] = Intent.createChooser(newIntent, null)
+                              }
                           }
                       }
               }
@@ -197,16 +215,19 @@ jobs:
               private fun hookDownloadsRedirect() {
                   loadClass("com.android.server.wm.ActivityStartController")
                       .findAllMethods { name("startActivityInPackage") }
-                      .createHooks {
-                          before { param ->
-                              val args = param.args
-                              val index = args.indexOfFirst { it is Intent }
-                              if (index < 0) return@before
-                              val intent = args[index] as? Intent ?: return@before
-                              if (intent.action != "android.intent.action.VIEW_DOWNLOADS") return@before
-                              val newIntent = Intent(intent)
-                              newIntent.setPackage(null)
-                              args[index] = Intent.createChooser(newIntent, null)
+                      .forEach { method ->
+                          val slot = intentSlot(method)
+                          method.createHook {
+                              before { param ->
+                                  val args = param.args
+                                  val index = if (slot >= 0) slot else args.indexOfFirst { it is Intent }
+                                  if (index < 0) return@before
+                                  val intent = args[index] as? Intent ?: return@before
+                                  if (intent.action != "android.intent.action.VIEW_DOWNLOADS") return@before
+                                  val newIntent = Intent(intent)
+                                  newIntent.setPackage(null)
+                                  args[index] = Intent.createChooser(newIntent, null)
+                              }
                           }
                       }
               }
@@ -281,20 +302,51 @@ jobs:
               override val key = "notification_settings_no_white_list"
               override val isEnabled get() = true
 
+              private class SlideList : ArrayList<Any?>() {
+                  override fun contains(element: Any?): Boolean = true
+              }
+
               override fun hook() {
-                  loadClass("com.android.systemui.statusbar.notification.policy.AppMiniWindowManagerImpl")
-                      .findMethod { name("canNotificationSlide") }
-                      .createHook {
-                          before { param ->
-                              val settingsManager =
-                                  param.thisObject.getFieldOrNull("notificationSettingsManager") ?: return@before
-                              val allowAll = object : ArrayList<Any?>() {
-                                  override fun contains(element: Any?): Boolean = true
+                  val owner = loadClass("com.android.systemui.statusbar.notification.policy.AppMiniWindowManagerImpl")
+                  val fields = runCatching {
+                      val manager = owner.getDeclaredField("notificationSettingsManager")
+                      val cloud = manager.type.getDeclaredField("mAllowNotificationSlide")
+                      val local = manager.type.getDeclaredField("mAllowNotificationSlideLocal")
+                      manager.isAccessible = true
+                      cloud.isAccessible = true
+                      local.isAccessible = true
+                      Triple(manager, cloud, local)
+                  }.getOrNull()
+                  owner.findMethod { name("canNotificationSlide") }.createHook {
+                      before { param ->
+                          val instance = param.thisObject ?: return@before
+                          if (fields != null) {
+                              try {
+                                  val target = fields.first.get(instance) ?: return@before
+                                  val cloud = fields.second.get(target)
+                                  val local = fields.third.get(target)
+                                  // A cloud refresh can replace just one field. Reuse only
+                                  // our own empty list, never a host list or another manager.
+                                  val list = when {
+                                      local is SlideList && local.isEmpty() -> local
+                                      cloud is SlideList && cloud.isEmpty() -> cloud
+                                      else -> SlideList()
+                                  }
+                                  if (cloud !== list) fields.second.set(target, list)
+                                  if (local !== list) fields.third.set(target, list)
+                                  return@before
+                              } catch (_: ReflectiveOperationException) {
+                                  // Use the original helper path for a different ROM layout.
+                              } catch (_: IllegalArgumentException) {
+                                  // A vendor field can have a different runtime type.
                               }
-                              settingsManager.putField("mAllowNotificationSlide", allowAll)
-                              settingsManager.putField("mAllowNotificationSlideLocal", allowAll)
                           }
+                          val settings = instance.getFieldOrNull("notificationSettingsManager") ?: return@before
+                          val list = SlideList()
+                          settings.putField("mAllowNotificationSlide", list)
+                          settings.putField("mAllowNotificationSlideLocal", list)
                       }
+                  }
               }
           }
           ''', encoding="utf-8")
@@ -1397,13 +1449,19 @@ jobs:
               private var skipCount = 0L
 
               override fun hook() {
+                  val iconContainer = runCatching {
+                      io.github.lingqiqi5211.ezhooktool.core.loadClass(NIC_CLASS)
+                  }.getOrNull()
                   // The re-sort call site uses (View, int). Avoid intercepting its delegated overloads.
                   ViewGroup::class.java.getDeclaredMethod(
                       "addView", View::class.java, Int::class.javaPrimitiveType!!
                   ).createHook {
                       before { param ->
                           val container = param.thisObject ?: return@before
-                          if (container.javaClass.name != NIC_CLASS) return@before
+                          val type = container.javaClass
+                          if (iconContainer != null) {
+                              if (type !== iconContainer) return@before
+                          } else if (type.name != NIC_CLASS) return@before
 
                           val child = param.args?.getOrNull(0) as? View ?: return@before
                           val existing = child.parent ?: return@before
