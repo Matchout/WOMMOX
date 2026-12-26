@@ -429,7 +429,7 @@ jobs:
 
               override fun hook() {
                   runCatching {
-                      loadClass("w4.l").findAllMethods { name("n") }.createHooks {
+                      loadClass("v4.l").findAllMethods { name("n") }.createHooks {
                           before { param -> param.result = false }
                       }
                   }
@@ -452,7 +452,7 @@ jobs:
 
               override fun hook() {
                   runCatching {
-                      loadClass("w4.k").findAllMethods { name("f") }.createHooks {
+                      loadClass("v4.k").findAllMethods { name("f") }.createHooks {
                           before { param -> param.result = false }
                       }
                   }
@@ -666,147 +666,9 @@ jobs:
           }
           EOF
 
-          cat > "$B/singlepackage/packageinstaller/DiagnoseDialogShow.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import android.util.Log
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DiagnoseDialogShow : BaseHook() {
-              override val key = "diagnose_dialog_show"
-              override val isEnabled get() = false
-
-              override fun hook() {
-                  // 诊断用：谁弹的窗，栈里直接看得到
-                  listOf(
-                      "miuix.appcompat.app.v",
-                      "miuix.appcompat.app.AlertDialog",
-                  ).forEach { className ->
-                      runCatching {
-                          loadClass(className)
-                              .findAllMethods { name("show") }
-                              .createHooks {
-                                  before {
-                                      Log.e(
-                                          "WOMMO_DIAG",
-                                          "dialog show: " + className + "\n" +
-                                              Log.getStackTraceString(Throwable())
-                                      )
-                                  }
-                              }
-                      }
-                  }
-              }
-          }
-          EOF
-
-          cat > "$B/singlepackage/packageinstaller/DisableOfflineUnregisteredPopup.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DisableOfflineUnregisteredPopup : BaseHook() {
-              override val key = "disable_offline_unregistered_popup"
-              // Installer 5.5.7.0.0 uses b2() to render the action buttons. Keep native
-              // rendering and confirmation until a compatible listener is verified.
-              override val isEnabled get() = false
-
-              override fun hook() {
-                  // t2.r.b2(this, view) = “安装”按钮点击 → new Lr2/C(...).e(...)
-                  //   → 弹 offline_unregistered_install_popup（风险提示 / 无法进行联网检测）
-                  // 用户点“继续安装”的真实链路：Lt2/f.onClick → t2.r.c1 → d2 → t2.r.n0()
-                  // d2 只用 this$0 调 n0()，不碰 dialog，所以可直短路弹窗并继续安装
-                  // 回退（2026-11-01）：实测 t2.r.n0() 是「取消安装」（进入 CancelInstall 页）
-                  //   Lt2/e.onClick → t2.r.p1 → c2 = 仅把 MenuItem 设为可见（引导去“单次安装授权”）
-                  //   Lt2/f.onClick → t2.r.c1 → d2 → n0() = 取消
-                  //   两个按钮都不是“直接安装”，当前 hook 停用，待定位授权后的真实安装入口
-                  // 弹窗按钮实测：Lt2/e → c2（仅显示“单次安装授权”菜单）；Lt2/f → c1→d2→n0()（取消）
-                  // “单次安装授权”真实链：MenuItem → NewInstallerPrepareActivity.J1()
-                  //   → Z1() → q2.c.T0(false,true) → J0(activity,false) → o2.d.i(...) 启动安装
-                  // 所以点“安装”时直接走 T0(false,true)，等价于用户去点了那个授权入口
-                  runCatching {
-                      val installerView = loadClass("t2.r")
-                      val bool = Boolean::class.javaPrimitiveType!!
-                      var cls: Class<*>? = installerView
-                      var target: java.lang.reflect.Method? = null
-                      while (cls != null && cls != Any::class.java && target == null) {
-                          target = runCatching {
-                              cls!!.getDeclaredMethod("T0", bool, bool).apply { isAccessible = true }
-                          }.getOrNull()
-                          cls = cls.superclass
-                      }
-                      val t0 = target
-                      if (t0 != null) {
-                          installerView.findAllMethods { name("b2") }.createHooks {
-                              before { param ->
-                                  param.result = null
-                                  runCatching { t0.invoke(param.args[0], false, true) }
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-          EOF
-
-          cat > "$B/singlepackage/packageinstaller/DiagnoseInstallFlow.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import android.util.Log
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object DiagnoseInstallFlow : BaseHook() {
-              override val key = "diagnose_install_flow"
-              override val isEnabled get() = false
-
-              private const val TAG = "WOMMO_DIAG"
-
-              private fun hookAll(className: String, methodName: String, isBefore: Boolean, msg: (Array<Any?>) -> String) {
-                  runCatching {
-                      loadClass(className).findAllMethods { name(methodName) }.createHooks {
-                          if (isBefore) {
-                              before { p -> runCatching { Log.i(TAG, msg(p.args)) } }
-                          } else {
-                              after { p -> runCatching { Log.i(TAG, msg(p.args)) } }
-                          }
-                      }
-                  }
-              }
-
-              override fun hook() {
-                  // 分支条件
-                  hookAll("h2.b", "m", false) { _ -> "h2.b.m() called" }
-                  hookAll("com.android.packageinstaller.utils.u", "b", false) { a ->
-                      if (a.size == 2) "u.a.b(virus=${a[0]}, apk=${a[1]})" else "u.a.b args=${a.size}"
-                  }
-                  // 安装按钮分支
-                  hookAll("t2.r", "a2", true) { a -> "t2.r.a2() entered" }
-                  hookAll("t2.r", "f2", true) { a -> "t2.r.f2() -> 不绑弹窗" }
-                  hookAll("t2.r", "b2", true) { a -> "t2.r.b2() -> 弹窗分支" }
-                  hookAll("r2.C", "e", true) { a -> "r2.C.e() dialog.show()" }
-                  // 授权/安装链路
-                  hookAll("q2.c", "T0", true) { a -> "q2.c.T0 args=${a.joinToString()}" }
-                  hookAll("q2.c", "J0", true) { a -> "q2.c.J0 args=${a.joinToString()}" }
-                  hookAll("o2.d", "h", true) { a -> "o2.d.h() 构建安装框" }
-                  hookAll("o2.d", "e", true) { a -> "o2.d.e type=${a.getOrNull(2)}" }
-              }
-          }
-          EOF
-
           # Installer 5.5.7: s2.b.F() returns shared CloudParams. Never erase it to suppress one notice.
-      - name: Patch upstream hooks (channel + menu)
+
+      - name: Patch notification channel settings
         run: |
           set -e
           python3 - <<'PY'
@@ -874,93 +736,7 @@ jobs:
           }'''
           src = replace_block(src, "override fun hook() {", new_hook)
           p.write_text(src, encoding="utf-8")
-
-          # 4) AddOpenByDefaultEntry: 追加菜单项与点击处理
-          p = B / "singlepackage/securitycenter/AddOpenByDefaultEntry.kt"
-          src = p.read_text(encoding="utf-8")
-          if "import android.view.Menu\n" not in src:
-              src = src.replace(
-                  "import android.view.View\n",
-                  "import android.view.Menu\nimport android.view.MenuItem\nimport android.view.View\n",
-                  1,
-              )
-          if "OPEN_BY_DEFAULT_MENU_ID" not in src:
-              src = src.replace(
-                  'override val key = "add_open_by_default_entry"',
-                  'override val key = "add_open_by_default_entry"\n'
-                  "private const val OPEN_BY_DEFAULT_MENU_ID = 235864065",
-                  1,
-              )
-          anchor = 'loadClass("com.miui.appmanager.ApplicationsDetailsActivity")'
-          assert anchor in src
-          nl = src.index("\n", src.index(anchor)) + 1
-          extra = r'''
-              clazzApplicationsDetailsActivity.findMethod {
-                  name("onCreateOptionsMenu")
-                  params(Menu::class.java)
-              }.createHook {
-                  after { param ->
-                      val menu = param.args[0] as? Menu ?: return@after
-                      if (menu.findItem(OPEN_BY_DEFAULT_MENU_ID) == null) {
-                          menu.add(0, OPEN_BY_DEFAULT_MENU_ID, 0, "默认打开")
-                      }
-                  }
-              }
-
-              clazzApplicationsDetailsActivity.findMethod {
-                  name("onOptionsItemSelected")
-                  params(MenuItem::class.java)
-              }.createHook {
-                  before { param ->
-                      val item = param.args[0] as? MenuItem ?: return@before
-                      if (item.itemId != OPEN_BY_DEFAULT_MENU_ID) return@before
-                      val activity = param.thisObject as? Activity ?: return@before
-                      startActionAppOpenByDefaultSettings(activity)
-                      param.result = true
-                  }
-              }
-          '''
-          src = src[:nl] + extra + src[nl:]
-          p.write_text(src, encoding="utf-8")
-          print("patched: RedirectToNotificationChannelSetting, AddOpenByDefaultEntry")
-          PY
-      - name: Fix AddOpenByDefaultEntry null-safe
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          p = pathlib.Path(
-              "app/src/main/java/com/yifeplayte/wommo/hook/hooks/"
-              "singlepackage/securitycenter/AddOpenByDefaultEntry.kt"
-          )
-          src = p.read_text(encoding="utf-8")
-
-          if "core.findMethodOrNull" not in src:
-              src = src.replace(
-                  "import io.github.lingqiqi5211.ezhooktool.core.findMethod\n",
-                  "import io.github.lingqiqi5211.ezhooktool.core.findMethod\n"
-                  "import io.github.lingqiqi5211.ezhooktool.core.findMethodOrNull\n",
-                  1,
-              )
-
-          before = src
-          src = src.replace(
-              'findMethod { name("initView") }',
-              'findMethodOrNull { name("initView") }?',
-          )
-          src = src.replace(
-              'findMethod { name("onClick") }',
-              'findMethodOrNull { name("onClick") }?',
-          )
-          src = src.replace(
-              "findMethod {\n        name(",
-              "findMethodOrNull {\n        name(",
-          )
-          src = src.replace("}.createHook {", "}?.createHook {")
-          assert src != before, "AddOpenByDefaultEntry patch not applied"
-          p.write_text(src, encoding="utf-8")
-          print("AddOpenByDefaultEntry: initView/onClick made null-safe")
+          print("patched: RedirectToNotificationChannelSetting")
           PY
 
       - name: Rewrite RemoveXlDownload
@@ -1018,14 +794,10 @@ jobs:
           EOF
           echo "RemoveXlDownload.kt rewritten"
 
-      - name: Drop AddOpenByDefaultEntry (initView missing on this ROM)
-        run: |
-          rm -f app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter/AddOpenByDefaultEntry.kt
-          echo "AddOpenByDefaultEntry.kt removed"
-
-      - name: Add AddOpenByDefaultMenuEntry
+      - name: Replace the legacy default opening entry (no initView on this ROM)
         run: |
           set -e
+          rm -f app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter/AddOpenByDefaultEntry.kt
           cat > "app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter/AddOpenByDefaultMenuEntry.kt" <<'EOF'
           package com.yifeplayte.wommo.hook.hooks.singlepackage.securitycenter
 
@@ -1621,27 +1393,6 @@ jobs:
                   print("  L%d | %s" % (i, line))
           PY
 
-      - name: Patch securitycenter hook class names for 13.8.0
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          TARGETS = [
-              ("app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter/DisableRootDetection.kt", '"w4.k"', '"v4.k"'),
-              ("app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter/DisableSafepayAutoScan.kt", '"w4.l"', '"v4.l"'),
-          ]
-
-          for rel, old, new in TARGETS:
-              p = pathlib.Path(rel)
-              assert p.is_file(), "missing source file: %s" % rel
-              src = p.read_text(encoding="utf-8")
-              n = src.count(old)
-              assert n == 1, "%s: expected exactly 1 occurrence of %s, got %d" % (rel, old, n)
-              p.write_text(src.replace(old, new), encoding="utf-8")
-              print("patched %s: %s -> %s" % (p.name, old, new))
-          PY
-
       - name: Normalize EzXposed app context to the Application
         run: |
           set -e
@@ -1737,50 +1488,6 @@ jobs:
               print("menu title resolved via moduleRes: %s" % p.name)
 
           PY
-
-      - name: Add experimental fast-install param hook
-        run: |
-          set -e
-          cat > "app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/packageinstaller/FastInstallParams.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.packageinstaller
-
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findAllMethods
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
-
-          @Suppress("unused")
-          object FastInstallParams : BaseHook() {
-              override val key = "fast_install_params"
-              // 2.0.9：实验失败——A()=true 会把安装器切进 effective 模式（无详情页、直接装），
-              // 拦截 t1 又会卡在加载页。默认关闭，代码保留以便日后重试。
-              override val isEnabled get() = false
-
-              override fun hook() {
-                  // k2.h$f.invokeSuspend（status 2 时进入）先判 k2.h.A(this) = u0()：
-                  //   u 字段 >= 1 && 包名在 y2.i 的 effectiveInstall 白名单里。
-                  // 为真时只走 "effectiveInstall fullTest passed" 快路径（n() -> d0() 本地
-                  // 构造 CloudParams）；否则发起 4 个并发网络请求（k2.h$f$g/d/e/f）并用
-                  // withTimeout(20000) 等最慢的一个 —— 实测 1.3 秒的加载页停留全在这里。
-                  // A() 全 APK 仅此 1 处调用，强制 true 等价于「本次安装视作已通过 fullTest」，
-                  // 不碰 d0/e0/f0/N 任何后续链路。
-                  runCatching {
-                      loadClass("k2.h")
-                          .findAllMethods { name("A") }
-                          .createHooks { before { param -> param.result = true } }
-                  }
-                  // 2.0.8：A()=true 会让 d0() 把 u 置 2，J()==2 时 L1() 直接调 t1()
-                  // 启动安装（game_install_mode=quick_install）——表现为「未点击就自动安装」。
-                  // t1 唯一调用者就是该分支，置空即恢复「停在详情页等用户点安装」。
-                  runCatching {
-                      loadClass("com.miui.packageInstaller.NewInstallerPrepareActivity")
-                          .findAllMethods { name("t1") }
-                          .createHooks { before { param -> param.result = null } }
-                  }
-              }
-          }
-          EOF
-          echo "FastInstallParams.kt added"
 
       - name: Add FullSafe hint filter hook
         run: |
