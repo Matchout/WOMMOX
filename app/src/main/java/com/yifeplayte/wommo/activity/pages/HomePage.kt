@@ -26,7 +26,6 @@ import com.yifeplayte.wommo.activity.sections.contacts
 import com.yifeplayte.wommo.activity.sections.contentExtension
 import com.yifeplayte.wommo.activity.sections.downloadProvider
 import com.yifeplayte.wommo.activity.sections.getApps
-import com.yifeplayte.wommo.activity.sections.googlePlayServices
 import com.yifeplayte.wommo.activity.sections.guardProvider
 import com.yifeplayte.wommo.activity.sections.home
 import com.yifeplayte.wommo.activity.sections.intentResolver
@@ -138,7 +137,6 @@ fun HomePage() {
                         aiEngine()
                         xmsf()
                         getApps()
-                        googlePlayServices()
                         others()
                         reboot()
                         bottomSpacer()

@@ -92,27 +92,24 @@ object ShowNotificationImportance : BaseMultiHook() {
     }
 
     private fun systemUi() {
-        loadClass("com.android.systemui.statusbar.phone.NotificationIconAreaController").findMethod {
-            name("updateStatusBarIcons")
-        }.createHook {
+    loadClass("com.android.systemui.statusbar.notification.collection.coordinator.StackCoordinator\$attach\$1")
+        .findMethod { name("onAfterRenderList") }
+        .createHook {
             before { param ->
-                val mNotificationEntries = param.thisObject.getFieldOrNullAs<List<Any>>(
-                    "mNotificationEntries"
-                )!!
-                if (mNotificationEntries.isNotEmpty()) {
-                    val list = ArrayList<Any>()
-                    mNotificationEntries.forEach {
-                        val representativeEntry =
-                            it.callMethod("getRepresentativeEntry")!!
-                        val importance =
-                            representativeEntry.callMethod("getImportance") as Int
-                        if (importance > 1) list.add(it)
-                    }
-                    if (list.size != mNotificationEntries.size) {
-                        param.thisObject.putField("mNotificationEntries", list)
-                    }
+                val entries = param.args[0] as? MutableList<Any?> ?: return@before
+                if (entries.isEmpty()) return@before
+                val filtered = ArrayList<Any?>()
+                entries.forEach { entry ->
+                    val representative =
+                        entry?.callMethod("getRepresentativeEntry") ?: return@forEach
+                    val ranking = representative.getFieldOrNull("mRanking") ?: return@forEach
+                    val importance = ranking.callMethod("getImportance") as? Int ?: return@forEach
+                    if (importance > 1) filtered.add(entry)
+                }
+                if (filtered.size != entries.size) {
+                    param.args[0] = filtered
                 }
             }
         }
-    }
+}
 }

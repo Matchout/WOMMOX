@@ -21,6 +21,8 @@ import com.yifeplayte.wommo.hook.hooks.BaseHook
 @SuppressLint("DiscouragedApi")
 object AddAOSPAppInfoEntry : BaseHook() {
     override val key = "add_aosp_app_info_entry"
+private fun moduleString(id: Int, fallback: String): String =
+    runCatching { EzXposed.moduleRes.getString(id) }.getOrElse { fallback }
     private val idIdMiuixActionEndMenuGroup by lazy {
         EzXposed.appContext.resources.getIdentifier("miuix_action_end_menu_group", "id", hostPackageName)
     }
@@ -38,13 +40,13 @@ object AddAOSPAppInfoEntry : BaseHook() {
             .createHook {
                 after {
                     val activity = it.thisObject as Activity
-                    EzXposed.initAppContext(activity, true)
+                    EzXposed.initAppContext(activity.applicationContext, true)
                     val pkgName = activity.intent.getStringExtra("package_name")!!
                     val myUserId =
                         UserHandle::class.java.callStaticMethod("myUserId") as Int
                     val uid = activity.intent.getIntExtra("miui.intent.extra.USER_ID", myUserId)
                     val menuItem = (it.args[0] as Menu).add(
-                        idIdMiuixActionEndMenuGroup, 0, 0, R.string.aosp_app_info
+                        idIdMiuixActionEndMenuGroup, 0, 0, moduleString(R.string.aosp_app_info, "AOSP app info")
                     )
                     menuItem.intent = Intent(Intent.ACTION_MAIN).apply {
                         val bundle = Bundle().apply {

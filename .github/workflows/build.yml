@@ -1,9 +1,14 @@
-name: wommo-v24-sync
+name: WOMMOX
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ "main", "refactor/wommox" ]
+    branches: [main, refactor/wommox]
+  pull_request:
+    branches: [main, refactor/wommox]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   VERSION_CODE: ${{ github.run_number }}
@@ -12,502 +17,49 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: true
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
         with:
           java-version: '21'
-          distribution: 'temurin'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
 
-      - name: Patch upstream hooks
+      - name: Build and check the same sources
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug --console=plain
+
+      - name: Verify unsigned release and 2.0.26 compatibility
         run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          B = pathlib.Path("app/src/main/java/com/yifeplayte/wommo/hook/hooks")
-
-
-          def replace_block(src, signature, new_block):
-              start = src.index(signature)
-              i = src.index("{", start)
-              depth = 0
-              end = -1
-              for j in range(i, len(src)):
-                  if src[j] == "{":
-                      depth += 1
-                  elif src[j] == "}":
-                      depth -= 1
-                      if depth == 0:
-                          end = j + 1
-                          break
-              assert end > 0, signature
-              return src[:start] + new_block + src[end:]
-
-
-          # 1) ShowNotificationImportance: systemUi() 改挂 StackCoordinator 新 hook 点
-          p = B / "multipackage/ShowNotificationImportance.kt"
-          src = p.read_text(encoding="utf-8")
-          new_system_ui = r'''private fun systemUi() {
-              loadClass("com.android.systemui.statusbar.notification.collection.coordinator.StackCoordinator\$attach\$1")
-                  .findMethod { name("onAfterRenderList") }
-                  .createHook {
-                      before { param ->
-                          val entries = param.args[0] as? MutableList<Any?> ?: return@before
-                          if (entries.isEmpty()) return@before
-                          val filtered = ArrayList<Any?>()
-                          entries.forEach { entry ->
-                              val representative =
-                                  entry?.callMethod("getRepresentativeEntry") ?: return@forEach
-                              val ranking = representative.getFieldOrNull("mRanking") ?: return@forEach
-                              val importance = ranking.callMethod("getImportance") as? Int ?: return@forEach
-                              if (importance > 1) filtered.add(entry)
-                          }
-                          if (filtered.size != entries.size) {
-                              param.args[0] = filtered
-                          }
-                      }
-                  }
-          }'''
-          src = replace_block(src, "private fun systemUi() {", new_system_ui)
-          p.write_text(src, encoding="utf-8")
-
-          # 2) NotificationSettingsNoWhiteList: 反射写 static final 改为 hook canNotificationSlide
-          p = B / "singlepackage/systemui/NotificationSettingsNoWhiteList.kt"
-          p.write_text(r'''package com.yifeplayte.wommo.hook.hooks.singlepackage.systemui
-
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findMethod
-          import io.github.lingqiqi5211.ezhooktool.core.getFieldOrNull
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.core.putField
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
-
-          @Suppress("unused")
-          object NotificationSettingsNoWhiteList : BaseHook() {
-              override val key = "notification_settings_no_white_list"
-              override val isEnabled get() = true
-
-              private class SlideList : ArrayList<Any?>() {
-                  override fun contains(element: Any?): Boolean = true
-              }
-
-              override fun hook() {
-                  val owner = loadClass("com.android.systemui.statusbar.notification.policy.AppMiniWindowManagerImpl")
-                  val fields = runCatching {
-                      val manager = owner.getDeclaredField("notificationSettingsManager")
-                      val cloud = manager.type.getDeclaredField("mAllowNotificationSlide")
-                      val local = manager.type.getDeclaredField("mAllowNotificationSlideLocal")
-                      manager.isAccessible = true
-                      cloud.isAccessible = true
-                      local.isAccessible = true
-                      Triple(manager, cloud, local)
-                  }.getOrNull()
-                  owner.findMethod { name("canNotificationSlide") }.createHook {
-                      before { param ->
-                          val instance = param.thisObject ?: return@before
-                          if (fields != null) {
-                              try {
-                                  val target = fields.first.get(instance) ?: return@before
-                                  val cloud = fields.second.get(target)
-                                  val local = fields.third.get(target)
-                                  // A cloud refresh can replace just one field. Reuse only
-                                  // our own empty list, never a host list or another manager.
-                                  val list = when {
-                                      local is SlideList && local.isEmpty() -> local
-                                      cloud is SlideList && cloud.isEmpty() -> cloud
-                                      else -> SlideList()
-                                  }
-                                  if (cloud !== list) fields.second.set(target, list)
-                                  if (local !== list) fields.third.set(target, list)
-                                  return@before
-                              } catch (_: ReflectiveOperationException) {
-                                  // Use the original helper path for a different ROM layout.
-                              } catch (_: IllegalArgumentException) {
-                                  // A vendor field can have a different runtime type.
-                              }
-                          }
-                          val settings = instance.getFieldOrNull("notificationSettingsManager") ?: return@before
-                          val list = SlideList()
-                          settings.putField("mAllowNotificationSlide", list)
-                          settings.putField("mAllowNotificationSlideLocal", list)
-                      }
-                  }
-              }
-          }
-          ''', encoding="utf-8")
-          print("patched: ShowNotificationImportance, NotificationSettingsNoWhiteList")
+          set -euo pipefail
+          git diff --exit-code HEAD -- app/src app/build.gradle.kts
+          apk="app/build/outputs/apk/release/WOMMO-$VERSION_NAME.apk"
+          python3 ci/check_apk.py "$apk"
+          PYTHONPATH=ci python3 - "$apk" <<'PY'
+          import os, sys, zipfile
+          from check_apk import manifest
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              info = manifest(apk.read("AndroidManifest.xml"))
+              assert info["versionCode"] == int(os.environ["VERSION_CODE"])
+              assert info["versionName"] == os.environ["VERSION_NAME"]
+              assert not any(n.endswith((".RSA", ".DSA", ".EC", ".SF")) for n in apk.namelist())
+          with open(sys.argv[1], "rb") as stream:
+              assert b"APK Sig Block 42" not in stream.read()
           PY
-      - name: Patch notification channel settings
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
+          sha256sum "$apk"
 
-          B = pathlib.Path("app/src/main/java/com/yifeplayte/wommo/hook/hooks")
-
-
-          def replace_block(src, signature, new_block):
-              start = src.index(signature)
-              i = src.index("{", start)
-              depth = 0
-              end = -1
-              for j in range(i, len(src)):
-                  if src[j] == "{":
-                      depth += 1
-                  elif src[j] == "}":
-                      depth -= 1
-                      if depth == 0:
-                          end = j + 1
-                          break
-              assert end > 0, signature
-              return src[:start] + new_block + src[end:]
-
-
-          # 3) RedirectToNotificationChannelSetting: 四段式改单段自包含
-          p = B / "singlepackage/systemui/RedirectToNotificationChannelSetting.kt"
-          src = p.read_text(encoding="utf-8")
-          new_hook = r'''override fun hook() {
-              loadClass("com.miui.systemui.notification.NotificationSettingsHelper")
-                  .findMethod {
-                      name("startAppNotificationSettings")
-                      params(
-                          Context::class.java,
-                          String::class.java,
-                          String::class.java,
-                          Int::class.javaPrimitiveType!!,
-                          String::class.java
-                      )
-                  }
-                  .createHook {
-                      before { param ->
-                          val args = param.args
-                          val pkg = args[1] as? String ?: return@before
-                          val uid = args[3] as? Int ?: return@before
-                          val channelId = args[4] as? String ?: return@before
-                          val intent = Intent(Intent.ACTION_MAIN).apply {
-                              addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                              setClassName("com.android.settings", "com.android.settings.SubSettings")
-                              putExtra(
-                                  ":android:show_fragment",
-                                  "com.android.settings.notification.ChannelNotificationSettings"
-                              )
-                              putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
-                              putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-                              putExtra("app_uid", uid)
-                          }
-                          val userHandleCurrent =
-                              UserHandle::class.java.getStaticFieldOrNullAs<Any?>("CURRENT")
-                          EzXposed.appContext.callMethod("startActivityAsUser", intent, userHandleCurrent)
-                          param.result = null
-                      }
-                  }
-          }'''
-          src = replace_block(src, "override fun hook() {", new_hook)
-          p.write_text(src, encoding="utf-8")
-          print("patched: RedirectToNotificationChannelSetting")
-          PY
-
-      - name: Rewrite RemoveXlDownload
-        run: |
-          set -e
-          cat > "app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/downloadprovider/RemoveXlDownload.kt" <<'EOF'
-          package com.yifeplayte.wommo.hook.hooks.singlepackage.downloadprovider
-
-          import android.content.Context
-          import com.yifeplayte.wommo.hook.hooks.BaseHook
-          import io.github.lingqiqi5211.ezhooktool.core.findMethodOrNull
-          import io.github.lingqiqi5211.ezhooktool.core.loadClass
-          import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
-          import java.io.File
-
-          @Suppress("unused")
-          object RemoveXlDownload : BaseHook() {
-              override val key = "remove_xl_download"
-
-              override fun hook() {
-                  // 把迅雷引擎日志目录从 /storage/emulated/0/.xlDownload 改到应用私有目录
-                  loadClass("com.android.providers.downloads.config.XLConfig")
-                      .findMethodOrNull {
-                          name("setDebug")
-                          params(
-                              Context::class.java,
-                              java.lang.Boolean.TYPE,
-                              String::class.java
-                          )
-                      }
-                      ?.createHook {
-                          before { param ->
-                              val ctx = param.args[0] as? Context ?: return@before
-                              val safeDir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "xl")
-                              param.args[2] = File(safeDir, "dp.log").absolutePath
-                          }
-                      }
-
-                  // 兜底：任何仍指向根目录 .xlDownload 的建目录请求一律拒绝
-                  loadClass("com.android.providers.downloads.util.FileUtil")
-                      .findMethodOrNull {
-                          name("createFile")
-                          params(String::class.java)
-                      }
-                      ?.createHook {
-                          before { param ->
-                              val path = param.args[0] as? String ?: return@before
-                              if (path.contains(".xlDownload")) {
-                                  param.result = null
-                              }
-                          }
-                      }
-              }
-          }
-          EOF
-          echo "RemoveXlDownload.kt rewritten"
-
-      - name: Remove the legacy default opening entry
-        run: |
-          set -e
-          rm -f app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter/AddOpenByDefaultEntry.kt
-      - name: Set app version
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          p = pathlib.Path("app/build.gradle.kts")
-          src = p.read_text(encoding="utf-8")
-          src = src.replace(
-              "versionCode = 1",
-              'versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()',
-              1,
-          )
-          src = src.replace(
-              'versionName = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now())',
-              'versionName = System.getenv("VERSION_NAME") ?: "UNVERSIONED"',
-              1,
-          )
-          assert 'System.getenv("VERSION_CODE")' in src, "versionCode not patched"
-          assert 'System.getenv("VERSION_NAME")' in src, "versionName not patched"
-          p.write_text(src, encoding="utf-8")
-          print("app version patched")
-          PY
-          grep -nE "versionCode|versionName" app/build.gradle.kts
-          echo "VERSION_CODE=$VERSION_CODE VERSION_NAME=$VERSION_NAME"
-
-      - name: Remove GooglePlayServices feature
-        run: |
-          set -e
-          H=app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage
-          rm -f "$H/googleplayservices/FakeHotspotDisabledForQuickShare.kt"
-          rm -f "$H/GooglePlayServices.kt"
-          rm -f app/src/main/java/com/yifeplayte/wommo/activity/sections/GooglePlayServices.kt
-          python3 - <<'PY'
-          import pathlib
-
-          p = pathlib.Path("app/src/main/java/com/yifeplayte/wommo/activity/pages/HomePage.kt")
-          lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
-          out = [
-              line for line in lines
-              if "activity.sections.googlePlayServices" not in line
-              and line.strip() != "googlePlayServices()"
-          ]
-          removed = len(lines) - len(out)
-          assert removed == 2, "expected exactly 2 lines removed, got %d" % removed
-          p.write_text("".join(out), encoding="utf-8")
-          print("HomePage.kt: googlePlayServices() removed")
-          PY
-          echo "GooglePlayServices feature removed"
-
-      - name: Make unsigned release
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-          import re
-
-          p = pathlib.Path("app/build.gradle.kts")
-          src = p.read_text(encoding="utf-8")
-          src, n = re.subn(
-              r'\n[ \t]*signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
-              '',
-              src,
-          )
-          assert n == 1, "expected exactly 1 signingConfig line, got %d" % n
-          p.write_text(src, encoding="utf-8")
-          print("release signingConfig removed -> unsigned APK")
-          PY
-          grep -n signingConfig app/build.gradle.kts || true
-
-      - name: Patch scope list
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          p = pathlib.Path("app/src/main/resources/META-INF/xposed/scope.list")
-          lines = [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
-          lines = [l for l in lines if l != "com.google.android.gms"]
-          if "com.android.thememanager" not in lines:
-              lines.append("com.android.thememanager")
-          if "com.miui.packageinstaller" not in lines:
-              lines.append("com.miui.packageinstaller")
-          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print("scope entries:", len(lines))
-          print(p.read_text(encoding="utf-8"))
-          PY
-
-      - name: Patch MainHook - skip bootaware process
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          p = pathlib.Path("app/src/main/java/com/yifeplayte/wommo/hook/MainHook.kt")
-          src = p.read_text(encoding="utf-8")
-
-          FIELD = '    private var processName: String = ""\n'
-          SKIPSET = '    private val skippedProcesses = setOf("com.miui.securitycenter.bootaware")\n'
-          RECORD = '        processName = param.processName\n'
-          GUARD = '        if (processName in skippedProcesses) return\n'
-
-
-          def insert_after(text, anchor, payload):
-              n = text.count(anchor)
-              assert n == 1, "anchor not unique: %r -> %d" % (anchor, n)
-              idx = text.index(anchor) + len(anchor)
-              return text[:idx] + "\n" + payload + text[idx:]
-
-
-          src = insert_after(src, "class MainHook : XposedModule() {", FIELD + SKIPSET)
-          src = insert_after(src, "override fun onModuleLoaded(param: ModuleLoadedParam) {", RECORD)
-          src = insert_after(src, "override fun onPackageLoaded(param: PackageLoadedParam) {", GUARD)
-          src = insert_after(src, "override fun onPackageReady(param: PackageReadyParam) {", GUARD)
-          src = insert_after(src, "private fun installHooks() {", GUARD)
-
-          p.write_text(src, encoding="utf-8")
-          print("MainHook.kt patched: skip com.miui.securitycenter.bootaware")
-          for i, line in enumerate(src.splitlines(), 1):
-              if "skippedProcesses" in line or "processName" in line:
-                  print("  L%d | %s" % (i, line))
-          PY
-
-      - name: Normalize EzXposed app context to the Application
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          B = "app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage"
-
-          TARGETS = [
-              (
-                  B + "/securitycenter/AddAOSPAppManagerEntry.kt",
-                  "EzXposed.initAppContext(it.thisObject as Activity, true)",
-                  "EzXposed.initAppContext((it.thisObject as Activity).applicationContext, true)",
-              ),
-              (
-                  B + "/securitycenter/AddAOSPAppInfoEntry.kt",
-                  "EzXposed.initAppContext(activity, true)",
-                  "EzXposed.initAppContext(activity.applicationContext, true)",
-              ),
-          ]
-
-          for rel, old, new in TARGETS:
-              p = pathlib.Path(rel)
-              assert p.is_file(), "missing source file: %s" % rel
-              src = p.read_text(encoding="utf-8")
-              n = src.count(old)
-              assert n == 1, "%s: expected exactly 1 occurrence of %r, got %d" % (rel, old, n)
-              p.write_text(src.replace(old, new), encoding="utf-8")
-              print("normalized %s: Activity -> applicationContext" % p.name)
-
-          # Guard: no hook may hand a raw Activity to the global cache again.
-          offenders = []
-          for p in pathlib.Path(B).rglob("*.kt"):
-              for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                  if "initAppContext" not in line:
-                      continue
-                  if "applicationContext" in line:
-                      continue
-                  offenders.append("%s:%d: %s" % (p, i, line.strip()))
-          for o in offenders:
-              print("WARN unnormalized initAppContext -> " + o)
-          print("initAppContext call sites: %d unnormalized" % len(offenders))
-          PY
-
-      - name: Resolve AOSP menu titles with the module resources
-        run: |
-          set -e
-          python3 - <<'PY'
-          import pathlib
-
-          B = "app/src/main/java/com/yifeplayte/wommo/hook/hooks/singlepackage/securitycenter"
-
-          # menu.add(group, id, order, titleRes) makes the host MenuBuilder resolve the title via
-          # its own Resources. R.string.aosp_* belongs to the module package 0x45, which only
-          # exists after addModuleAssetPath has attached the module APK to that exact Resources
-          # instance. Passing an Application context moved that attachment off the Activity's
-          # Resources, so the lookup started throwing NotFoundException. Resolve the string with
-          # the module resources instead and hand the host an already-built CharSequence.
-          TARGETS = [
-              (
-                  B + "/AddAOSPAppInfoEntry.kt",
-                  "0, 0, R.string.aosp_app_info",
-                  '0, 0, moduleString(R.string.aosp_app_info, "AOSP app info")',
-              ),
-              (
-                  B + "/AddAOSPAppManagerEntry.kt",
-                  "0, 0, R.string.aosp_app_manager",
-                  '0, 0, moduleString(R.string.aosp_app_manager, "AOSP app manager")',
-              ),
-          ]
-
-          HELPER = '''
-
-          private fun moduleString(id: Int, fallback: String): String =
-              runCatching { EzXposed.moduleRes.getString(id) }.getOrElse { fallback }
-          '''
-
-          for rel, old, new in TARGETS:
-              p = pathlib.Path(rel)
-              assert p.is_file(), "missing source file: %s" % rel
-              src = p.read_text(encoding="utf-8")
-              assert src.count(old) == 1, "%s: expected 1 occurrence of %r, got %d" % (
-                  rel, old, src.count(old)
-              )
-              anchor = "    override val key = "
-              assert src.count(anchor) == 1, "%s: key anchor not unique" % rel
-              idx = src.index(anchor)
-              end = src.index("\n", idx) + 1
-              src = src[:end] + HELPER.lstrip("\n") + src[end:]
-              assert src.count(old) == 1
-              src = src.replace(old, new)
-              p.write_text(src, encoding="utf-8")
-              print("menu title resolved via moduleRes: %s" % p.name)
-
-          PY
-
-      - name: Assemble release
-        run: |
-          chmod +x gradlew
-          ./gradlew -Pwommox=true assembleRelease --no-daemon
-
-      - name: Verify output
-        run: |
-          set -e
-          ls -l app/build/outputs/apk/release/
-          sha256sum app/build/outputs/apk/release/*.apk
-          echo "NOTE: this APK is UNSIGNED - sign it in MT before installing."
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wommo-${{ env.VERSION_NAME }}-unsigned
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/WOMMO-${{ env.VERSION_NAME }}.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mapping-${{ env.VERSION_NAME }}
+          path: app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error

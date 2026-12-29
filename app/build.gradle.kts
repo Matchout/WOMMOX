@@ -1,16 +1,10 @@
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
-    // Only the customized workflow removes the legacy menu and applies the ROM patches.
-    if (providers.gradleProperty("wommox").orNull == "true") {
-        sourceSets.getByName("main").kotlin.srcDir("src/wommox/java")
-    }
+    sourceSets.getByName("main").kotlin.srcDir("src/wommox/java")
 
     compileSdk = 37
     namespace = "com.yifeplayte.wommo"
@@ -19,8 +13,8 @@ android {
     defaultConfig {
         applicationId = "com.yifeplayte.wommo"
         minSdk = 33
-        versionCode = 1
-        versionName = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now())
+        versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "UNVERSIONED"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -42,7 +36,6 @@ android {
             isShrinkResources = true
             isMinifyEnabled = true
             proguardFiles("proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

@@ -36,18 +36,27 @@ val PACKAGE_NAME_HOOKED: Set<String>
     }
 
 class MainHook : XposedModule() {
+    private var processName: String = ""
+    private val skippedProcesses = setOf("com.miui.securitycenter.bootaware")
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
+        processName = param.processName
+
         EzReflect.logger = Log
         EzXposed.initOnModuleLoaded(this, param)
         EzXposed.onTargetReady { installHooks() }
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
+        if (processName in skippedProcesses) return
+
         if (!param.isFirstPackage || param.packageName !in PACKAGE_NAME_HOOKED) return
         EzXposed.initOnPackageLoaded(param)
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
+        if (processName in skippedProcesses) return
+
         if (!param.isFirstPackage || param.packageName !in PACKAGE_NAME_HOOKED) return
         if (!EzXposed.isSystemServer) DexKit.initDexKit(param.applicationInfo.sourceDir)
         EzXposed.initOnPackageReady(param)
@@ -66,6 +75,8 @@ class MainHook : XposedModule() {
     }
 
     private fun installHooks() {
+        if (processName in skippedProcesses) return
+
         try {
             Log.initBatch(hostPackageName) {
                 singlePackagesHooked.forEach { it.init() }

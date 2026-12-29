@@ -18,6 +18,8 @@ import com.yifeplayte.wommo.hook.hooks.BaseHook
 @SuppressLint("DiscouragedApi")
 object AddAOSPAppManagerEntry : BaseHook() {
     override val key = "add_aosp_app_manager_entry"
+private fun moduleString(id: Int, fallback: String): String =
+    runCatching { EzXposed.moduleRes.getString(id) }.getOrElse { fallback }
     private val idIdMiuixActionEndMenuGroup by lazy {
         EzXposed.appContext.resources.getIdentifier("miuix_action_end_menu_group", "id", hostPackageName)
     }
@@ -30,9 +32,9 @@ object AddAOSPAppManagerEntry : BaseHook() {
         clazzAppManagerMainActivity.findMethod { name("onCreateOptionsMenu") }
             .createHook {
                 after {
-                    EzXposed.initAppContext(it.thisObject as Activity, true)
+                    EzXposed.initAppContext((it.thisObject as Activity).applicationContext, true)
                     val menuItem = (it.args[0] as Menu).add(
-                        idIdMiuixActionEndMenuGroup, 0, 0, R.string.aosp_app_manager
+                        idIdMiuixActionEndMenuGroup, 0, 0, moduleString(R.string.aosp_app_manager, "AOSP app manager")
                     )
                     menuItem.intent = Intent(Intent.ACTION_MAIN).setClassName(
                         "com.android.settings",

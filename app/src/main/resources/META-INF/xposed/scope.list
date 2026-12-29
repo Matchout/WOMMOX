@@ -5,7 +5,6 @@ com.android.mms
 com.android.providers.downloads
 com.android.settings
 com.android.systemui
-com.google.android.gms
 com.milink.service
 com.miui.audiomonitor
 com.miui.contentextension
@@ -24,3 +23,4 @@ com.xiaomi.barrage
 com.xiaomi.market
 com.xiaomi.mirror
 com.xiaomi.xmsf
+com.android.thememanager
