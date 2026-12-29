@@ -7,6 +7,11 @@ plugins {
 }
 
 android {
+    // Only the customized workflow removes the legacy menu and applies the ROM patches.
+    if (providers.gradleProperty("wommox").orNull == "true") {
+        sourceSets.getByName("main").kotlin.srcDir("src/wommox/java")
+    }
+
     compileSdk = 37
     namespace = "com.yifeplayte.wommo"
     ndkVersion = "28.2.13676358"
