@@ -16,7 +16,7 @@ object XSharedPreferences {
      * SharedPreferences name
      */
     const val PREFERENCES_FILE_NAME = "config"
-    private fun prefs(): SharedPreferences =
+    internal fun prefs(): SharedPreferences =
         EzXposed.base.getRemotePreferences(PREFERENCES_FILE_NAME)
 
     /**

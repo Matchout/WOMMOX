@@ -88,6 +88,7 @@ object ForceSupportBarrage : BaseMultiHook() {
     object NotificationCache {
         private const val MAX_SIZE = 100
         private val cache = LinkedHashSet<String>()
+        @Synchronized
         fun check(string: String): Boolean {
             val result = cache.add(string)
             if (cache.size > MAX_SIZE) cache.remove(cache.first())

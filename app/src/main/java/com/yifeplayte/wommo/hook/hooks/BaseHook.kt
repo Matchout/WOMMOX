@@ -10,7 +10,8 @@ abstract class BaseHook {
     open val isEnabled get() = getBoolean(key, false)
     fun init() {
         if (isInit) return
-        if (isEnabled) runCatching {
+        runCatching {
+            if (!isEnabled) return
             hook()
             isInit = true
             Log.hookReady { "Inited hook: ${this.javaClass.simpleName}" }

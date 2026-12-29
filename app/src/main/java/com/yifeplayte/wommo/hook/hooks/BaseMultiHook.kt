@@ -11,9 +11,9 @@ abstract class BaseMultiHook {
     open val isEnabled get() = getBoolean(key, false)
     fun init() {
         if (isInit) return
-        if (!isEnabled) return
-        val hook = hooks[hostPackageName] ?: return
         runCatching {
+            val hook = hooks[hostPackageName] ?: return
+            if (!isEnabled) return
             hook()
             isInit = true
             Log.hookReady { "Inited hook: ${this@BaseMultiHook.javaClass.simpleName} in: $hostPackageName" }

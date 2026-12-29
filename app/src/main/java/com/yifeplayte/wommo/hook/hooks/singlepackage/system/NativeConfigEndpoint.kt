@@ -10,6 +10,7 @@ import io.github.lingqiqi5211.ezhooktool.core.findMethod
 import io.github.lingqiqi5211.ezhooktool.core.loadClass
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Publishes the native hook switch values to the HYOS launcher family.
@@ -60,8 +61,9 @@ object NativeConfigEndpoint : BaseHook() {
 
     private var publishedFlags = -1
     private var revision = 0L
-    private var rejectedCallerLogged = false
-    private var failureLogged = false
+    private val rejectedCallerLogged = AtomicBoolean()
+    private val failureLogged = AtomicBoolean()
+    private val preferenceFailureLogged = AtomicBoolean()
 
     override fun hook() {
         // The first remote preference lookup performs one Binder round trip to
@@ -93,15 +95,13 @@ object NativeConfigEndpoint : BaseHook() {
         // original meaning.
         return runCatching { answerInternal(data, reply, binderFlags) }
             .getOrElse { failure ->
-                if (!failureLogged) {
-                    failureLogged = true
+                if (failureLogged.compareAndSet(false, true)) {
                     Log.e("Native config endpoint failed", failure)
                 }
                 false
             }
     }
 
-    @Synchronized
     private fun answerInternal(data: Parcel, reply: Parcel, binderFlags: Int): Boolean {
         val uid = Binder.getCallingUid()
         val pid = Binder.getCallingPid()
@@ -114,8 +114,7 @@ object NativeConfigEndpoint : BaseHook() {
         // unknown code exactly like it does without this module.
         if (!validFrame) return false
         if (!isNativeHookProcess(uid, pid)) {
-            if (!rejectedCallerLogged) {
-                rejectedCallerLogged = true
+            if (rejectedCallerLogged.compareAndSet(false, true)) {
                 Log.w("Native config query rejected: uid=$uid pid=$pid")
             }
             return false
@@ -126,26 +125,37 @@ object NativeConfigEndpoint : BaseHook() {
 
     /** @return null when the remote preference store is unreadable */
     private fun readFlags(): Int? = runCatching {
+        val prefs = XSharedPreferences.prefs()
         var flags = 0
         featureKeys.forEachIndexed { index, key ->
-            if (XSharedPreferences.getBoolean(key, false)) flags = flags or (1 shl index)
+            if (prefs.getBoolean(key, false)) flags = flags or (1 shl index)
         }
         flags
+    }.onFailure {
+        if (preferenceFailureLogged.compareAndSet(false, true)) {
+            Log.w("Native config preferences unavailable", it)
+        }
     }.getOrNull()
+
+    @Synchronized
+    private fun publishRevision(flags: Int?): Long {
+        if (flags != null && flags != publishedFlags) {
+            publishedFlags = flags
+            revision++
+        }
+        return revision
+    }
 
     private fun writeReply(reply: Parcel, flags: Int?) {
         val available = flags != null
         val value = flags ?: 0
-        if (available && value != publishedFlags) {
-            publishedFlags = value
-            revision++
-        }
+        val snapshotRevision = publishRevision(flags)
         reply.setDataSize(0)
         reply.setDataPosition(0)
         reply.writeInt(ACK)
         reply.writeInt(if (available) 1 else 0)
         reply.writeInt(value)
-        reply.writeLong(revision)
+        reply.writeLong(snapshotRevision)
     }
 
     /**
@@ -165,12 +175,12 @@ object NativeConfigEndpoint : BaseHook() {
     }
 
     private fun processUid(pid: Int): Int? = runCatching {
-        File("/proc/$pid/status").readLines()
-            .firstOrNull { it.startsWith("Uid:") }
-            ?.substringAfter("Uid:")
-            ?.trim()
-            ?.split(Regex("\\s+"))
-            ?.firstOrNull()
-            ?.toInt()
+        File("/proc/$pid/status").useLines { lines ->
+            lines.firstOrNull { it.startsWith("Uid:") }
+                ?.substringAfter("Uid:")
+                ?.trimStart()
+                ?.takeWhile { !it.isWhitespace() }
+                ?.toIntOrNull()
+        }
     }.getOrNull()
 }

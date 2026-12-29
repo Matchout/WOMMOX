@@ -10,7 +10,8 @@ abstract class BaseSubHook {
     open val isEnabled get() = getBoolean(key, false)
     fun init(subClassLoader: ClassLoader) {
         if (isInit) return
-        if (isEnabled) runCatching {
+        runCatching {
+            if (!isEnabled) return
             hook(subClassLoader)
             isInit = true
             Log.hookReady { "Inited hook: ${this.javaClass.simpleName}" }
